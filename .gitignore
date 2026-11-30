@@ -1,0 +1,26 @@
+.env
+.env.*
+!.env.example
+.venv/
+node_modules/
+dist/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*.tsbuildinfo
+
+# Local credential stores and private keys
+.aws/
+.netrc
+credentials.json
+credentials-*.json
+service-account*.json
+secrets.json
+secrets.yml
+secrets.yaml
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ed25519
