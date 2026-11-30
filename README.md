@@ -56,6 +56,7 @@ flowchart LR
     User["User"] --> UI["React web app"]
     Camera["Camera or photo upload"] --> UI
     UI <-->|"Microphone recognition and read-aloud"| Speech["Browser speech APIs"]
+    UI -->|"Recorded speech"| ASR["FastAPI and Faster-Whisper"]
     UI <-->|"Language preference and trusted contact"| Storage["Browser localStorage"]
     UI <-->|"Same-origin /api requests"| Proxy["Vite dev proxy or Nginx"]
     Proxy <-->|"Multipart request and JSON response"| API["FastAPI"]
@@ -204,7 +205,7 @@ ISEEU AI aims to give blind and low-vision people another way to access visual i
 ## Current limitations
 
 - Inference needs connectivity and a configured provider. Model access, rate limits, and latency can affect availability.
-- Speech recognition depends on browser support and permissions. Native synthesis depends on available voices. The Edge integration uses an unofficial client without an availability guarantee. It may be rate-limited, changed, or discontinued. The offline voice sounds more robotic, and all playback is subject to browser policy.
+- Speech recognition depends on browser support and permissions. Microphone access requires HTTPS or localhost. If the browser recognizer fails, the app can record a new clip and transcribe it on the application server with Faster-Whisper. Select **Record speech** to use the recorder directly. The app includes typed questions and task controls. Native synthesis depends on available voices. The Edge integration uses an unofficial client without an availability guarantee. It may be rate-limited, changed, or discontinued. The offline voice sounds more robotic, and all playback is subject to browser policy.
 - The assistant analyzes still images. Poor lighting, blur, occlusion, or framing can reduce accuracy.
 - Generated answers and transcriptions can contain errors. Telugu fluency varies with the configured model and has yet to be evaluated with native speakers.
 
@@ -218,6 +219,6 @@ ISEEU AI aims to give blind and low-vision people another way to access visual i
 ## Privacy and safety
 
 - Analysis sends the selected image and, when applicable, the question to the configured AI provider. Pillow re-encodes the image without its original metadata before forwarding. Avoid submitting sensitive images and review the provider's data handling before using the app with personal content.
-- The browser may send microphone audio to its speech service. When Edge TTS is enabled, the backend sends the text to be spoken to Microsoft’s online speech service. That text can include transcribed or private content. The speech request contains no image, microphone recording, or OpenRouter credentials. Set `TTS_EDGE_ENABLED=false` to keep synthesis on the backend with eSpeak NG. The selected language and trusted contact number are saved in the browser. The app has no account system or application database.
+- The browser may send microphone audio to its speech service. The Faster-Whisper fallback sends a short recording to the app server for local CPU transcription. When Edge TTS is enabled, the backend sends the text to be spoken to Microsoft’s online speech service. That text can include transcribed or private content. The speech request contains no image, microphone recording, or OpenRouter credentials. Set `TTS_EDGE_ENABLED=false` to keep synthesis on the backend with eSpeak NG. The selected language and trusted contact number are saved in the browser. The app has no account system or application database.
 - Keep provider credentials in the backend environment. `.env`, local environment overrides, and common private-key and credential files are ignored by Git. `.env.example` uses empty credential fields.
 - AI can miss hazards or misread text. Keep using usual mobility aids and judgment. Confirm currency denominations independently. The model is instructed to avoid authenticity judgments, navigation directions, and face identification.
