@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { Phone } from 'lucide-react'
 import { copy, type Language } from './copy'
 
@@ -7,6 +7,7 @@ const phonePattern = /^\+?\d{7,15}$/
 
 export default function Contact({ language }: { language: Language }) {
   const t = copy[language]
+  const phoneInput = useRef<HTMLInputElement>(null)
   const [number, setNumber] = useState(() => {
     try {
       const saved = localStorage.getItem(storageKey) ?? ''
@@ -32,6 +33,7 @@ export default function Contact({ language }: { language: Language }) {
       setNumber(value)
       setDraft(value)
       setFeedback(value ? 'saved' : 'removed')
+      if (!value) phoneInput.current?.focus()
     } catch {
       setError('storageError')
     }
@@ -49,13 +51,13 @@ export default function Contact({ language }: { language: Language }) {
   }
 
   return (
-    <section className="panel contact" id="contact" aria-labelledby="contact-title">
+    <section className="panel contact" id="contact" tabIndex={-1} aria-labelledby="contact-title">
       <h2 id="contact-title"><Phone aria-hidden="true" />{t.trusted}</h2>
       <p>{t.contactHelp}</p>
       <form onSubmit={submit}>
         <label htmlFor="phone">{t.phone}</label>
         <div className="controls">
-          <input id="phone" type="tel" autoComplete="tel" value={draft} onChange={event => setDraft(event.target.value)}
+          <input ref={phoneInput} id="phone" type="tel" autoComplete="tel" value={draft} onChange={event => setDraft(event.target.value)}
             aria-invalid={error === 'invalidPhone'} aria-describedby={error ? 'contact-error' : undefined} />
           <button type="submit">{t.save}</button>
         </div>
@@ -65,7 +67,7 @@ export default function Contact({ language }: { language: Language }) {
         <button onClick={() => save('')}>{t.remove}</button>
       </div>}
       <div role="status">{feedback && t[feedback]}</div>
-      {error && <p className="error" id="contact-error" role="alert">{t[error]}</p>}
+      <div role="alert" id="contact-error">{error && <p className="error">{t[error]}</p>}</div>
     </section>
   )
 }
