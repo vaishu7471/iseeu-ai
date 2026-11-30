@@ -419,6 +419,8 @@ function App() {
         </section>
         {configured === false && <p className="notice">{t.unconfigured}</p>}
 
+        <p id="media-privacy" className="muted mb-4 max-w-prose">{t.mediaPrivacy}</p>
+
         <div className="dashboard">
           <section className="panel" aria-labelledby="image-title">
             <h2 id="image-title"><Camera aria-hidden="true" />{t.image}</h2>
@@ -450,12 +452,12 @@ function App() {
             <h2 id="voice-title"><AudioLines aria-hidden="true" />{t.voice}</h2>
             <p id="voice-help">{t.voiceHelp}</p>
             <button className={`mic ${listening ? 'listening' : ''}`} aria-label={voiceStatus === 'voiceRecording' ? t.voiceFinish : listening ? t.listening : t.mic}
-              aria-describedby="voice-help voice-availability" aria-disabled={!voiceAvailable || busy || camera === 'waiting'} onClick={() => void listen()}>
+              aria-describedby="voice-help voice-availability media-privacy" aria-disabled={!voiceAvailable || busy || camera === 'waiting'} onClick={() => void listen()}>
               {listening ? <Square aria-hidden="true" /> : <Mic aria-hidden="true" />}
             </button>
             {recordingAvailable && RecognitionAPI && <button
               aria-disabled={(listening && voiceStatus !== 'voiceRecording') || busy || camera === 'waiting'}
-              aria-describedby="voice-availability" onClick={() => {
+              aria-describedby="voice-availability media-privacy" onClick={() => {
                 if (voiceStatus === 'voiceRecording' || !recognition.current) void listen(true)
               }}>{voiceStatus === 'voiceRecording' ? t.voiceFinish : t.voiceRecord}</button>}
             {recordingAvailable && <div className="microphone-input">
@@ -497,7 +499,7 @@ function App() {
                 maxLength={500} required disabled={busy || listening} />
             </label>}
             {mode === 'currency' && <p className="notice">{t.currency}</p>}
-            <button type="submit" className="accent" aria-disabled={busy || listening || !!retryAt}>
+            <button type="submit" className="accent" aria-describedby="media-privacy" aria-disabled={busy || listening || !!retryAt}>
               {busy && <span className="spinner" aria-hidden="true" />}{busy ? t.analyzing : t.run}
             </button>
           </form>

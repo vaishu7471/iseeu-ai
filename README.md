@@ -112,20 +112,35 @@ For a demo, use a photo of a label you have permission to share, select **Read T
 
 ## Docker Compose setup
 
-From the repository root, create the local environment file only if it does not already exist.
+From the repository root, verify that Docker Compose is installed, then create the local configuration if needed. Keep any existing credentials. On Linux or macOS, restrict both credential files to the current user.
 
 ```sh
-test -f .env || cp .env.example .env
-docker compose up --build --wait
-```
-
-Open [http://localhost:8080](http://localhost:8080). The backend image includes Edge TTS and eSpeak NG. Set `TTS_EDGE_ENABLED=false` in `.env` and recreate the backend to keep Telugu synthesis local. The example starts with AI analysis disabled. Configure OpenRouter below to enable live analysis. Set `APP_PORT` in your local `.env` if the default port is occupied.
-
-```sh
-curl -fsS http://localhost:8080/api/health
+docker compose version
+(umask 077; test -f .env || cp .env.example .env)
+chmod 600 .env
+if test -f .env.save; then chmod 600 .env.save; fi
+docker compose up -d --build --wait
 docker compose ps
-docker compose down
+curl -fsS http://127.0.0.1:8080/api/health
 ```
+
+Open [http://127.0.0.1:8080](http://127.0.0.1:8080) and grant camera or microphone access when prompted. Compose publishes the app on loopback only. If the default port is occupied, set `APP_PORT` in `.env` and use the new port in the browser and health check. The example starts with AI analysis disabled. Follow the OpenRouter configuration below to enable analysis. The backend image includes Edge TTS and eSpeak NG. Set `TTS_EDGE_ENABLED=false` in `.env` and run `docker compose up -d --wait` to keep Telugu synthesis on the server.
+
+### First-run speech models
+
+Faster-Whisper downloads each model on first use. The default English model uses about 145 MB of weights and the Telugu model about 248 MB. The first download requires internet access and may take longer than the initial recording request. Starting Compose and passing its health checks does not preload the models. Download both before an offline or time-limited demo.
+
+```sh
+docker compose exec -T backend python -c 'import os; from faster_whisper.utils import download_model; download_model(os.environ["ASR_MODEL"]); download_model(os.environ["ASR_TELUGU_MODEL"])'
+```
+
+The named `whisper-cache` volume keeps downloaded weights across container rebuilds and ordinary `docker compose down`. Removing the volume requires downloading the models again. After preloading, make one short recording in each language to load the model into memory. See the [speech verification guide](docs/verification.md#english-and-telugu-microphone-recognition) for details.
+
+Stop the demo with `docker compose down`.
+
+### Future public deployment
+
+Before exposing the app beyond the local machine, deploy it behind **HTTPS**, require **authentication** for the API, and enforce **request and concurrency rate limits** for vision, transcription, and synthesis. The current Compose stack is a local demo and does not implement those public-deployment controls.
 
 ## OpenRouter configuration
 
@@ -178,11 +193,11 @@ Open [http://localhost:5173](http://localhost:5173). Vite forwards `/api` to Fas
 
 | Check | Actual result | Scope |
 | --- | --- | --- |
-| Frontend unit tests | **10 passed** | Response cleanup, printed text preservation, bilingual command parsing, retry handling, and simulated native playback, Telugu fallback, replay, and stop |
-| Backend pytest suite | **31 passed** | API validation, prompt construction, provider request and response handling, OCR, rate limits, and TTS error and response handling with mocked providers and synthesis |
+| Frontend unit tests | **25 passed** | Bilingual recognition and commands, recorded audio and silence handling, response formatting, playback and retries |
+| Backend pytest suite | **36 passed** | Image and audio validation, vision and transcription request handling, provider failures and TTS |
 | Frontend lint, TypeScript, and Vite production build | **Passed** | Static checks and production compilation |
 | Docker Telugu TTS smoke tests | **Passed** | Rebuilt Compose returned Edge MP3 through Nginx. The backend returned an eSpeak WAV with networking disabled. |
-| Docker Compose configuration | **Passed** | Configuration validation using `.env.example` |
+| Docker Compose configuration and health | **Passed** | Credential-free configuration validation and both services healthy after rebuild |
 
 ```sh
 npm --prefix frontend test
@@ -194,9 +209,7 @@ docker compose --env-file .env.example config --quiet
 
 ### Pending device and live-provider testing
 
-Telugu playback with eSpeak NG was confirmed manually before this update. Neural speech pronunciation and browser speed controls still need listening checks on a real device. Currency recognition accuracy and hands-free interaction remain unverified. The microphone must be activated before voice commands.
-
-Live OpenRouter output quality in both languages, camera and microphone permission flows, and screen-reader behavior on target devices still need end-to-end evaluation. Compose validation covered the configuration. The rebuilt Compose stack was also exercised through the audio endpoint. The full browser workflow was outside this verification run. [API reference and device test checklist](docs/verification.md)
+Human-recorded English and Telugu clips were replayed through MediaRecorder and transcribed by Faster-Whisper. Confirm live speech and screen-reader announcements on the intended demo device. Vision and speech output quality vary with the model, recording conditions, and available browser voices. [API reference and device test checklist](docs/verification.md)
 
 ## Social impact
 
@@ -206,6 +219,7 @@ ISEEU AI aims to give blind and low-vision people another way to access visual i
 
 - Inference needs connectivity and a configured provider. Model access, rate limits, and latency can affect availability.
 - Speech recognition depends on browser support and permissions. Microphone access requires HTTPS or localhost. If the browser recognizer fails, the app can record a new clip and transcribe it on the application server with Faster-Whisper. Select **Record speech** to use the recorder directly. The app includes typed questions and task controls. Native synthesis depends on available voices. The Edge integration uses an unofficial client without an availability guarantee. It may be rate-limited, changed, or discontinued. The offline voice sounds more robotic, and all playback is subject to browser policy.
+- The fallback recorder captures up to 10 seconds per clip. The server processes one transcription at a time. Longer Telugu phrases can lose their endings.
 - The assistant analyzes still images. Poor lighting, blur, occlusion, or framing can reduce accuracy.
 - Generated answers and transcriptions can contain errors. Telugu fluency varies with the configured model and has yet to be evaluated with native speakers.
 
@@ -218,7 +232,7 @@ ISEEU AI aims to give blind and low-vision people another way to access visual i
 
 ## Privacy and safety
 
-- Analysis sends the selected image and, when applicable, the question to the configured AI provider. Pillow re-encodes the image without its original metadata before forwarding. Avoid submitting sensitive images and review the provider's data handling before using the app with personal content.
-- The browser may send microphone audio to its speech service. The Faster-Whisper fallback sends a short recording to the app server for local CPU transcription. When Edge TTS is enabled, the backend sends the text to be spoken to Microsoft’s online speech service. That text can include transcribed or private content. The speech request contains no image, microphone recording, or OpenRouter credentials. Set `TTS_EDGE_ENABLED=false` to keep synthesis on the backend with eSpeak NG. The selected language and trusted contact number are saved in the browser. The app has no account system or application database.
-- Keep provider credentials in the backend environment. `.env`, local environment overrides, and common private-key and credential files are ignored by Git. `.env.example` uses empty credential fields.
+- Analysis sends the selected image and, when applicable, the question to the configured AI provider. Pillow re-encodes the image without its original metadata before forwarding. Avoid submitting sensitive images. OpenRouter's downstream providers have their own data handling and retention practices. Review the account and selected provider settings before using personal content. [OpenRouter privacy policy](https://openrouter.ai/privacy)
+- The browser may send microphone audio to its speech service. The Faster-Whisper fallback sends a short recording to the app server for CPU transcription. The app does not retain those recordings or send them to the model download service. When Edge TTS is enabled, the backend sends the text to be spoken to Microsoft’s online speech service. That text can include transcribed or private content. The speech request contains no image, microphone recording, or OpenRouter credentials. Set `TTS_EDGE_ENABLED=false` to keep synthesis on the backend with eSpeak NG. The selected language and trusted contact number are saved in the browser. The app has no account system or application database.
+- Keep provider credentials in the backend environment. `.env`, `.env.save`, and common private-key and credential files are ignored by Git. Keep local credential files at mode `600` on Unix. `.env.example` uses empty credential fields.
 - AI can miss hazards or misread text. Keep using usual mobility aids and judgment. Confirm currency denominations independently. The model is instructed to avoid authenticity judgments, navigation directions, and face identification.
