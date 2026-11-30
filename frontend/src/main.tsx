@@ -400,29 +400,32 @@ function App() {
               {camera === 'on' && preview && <img className="thumbnail" src={preview} alt={t.captured} />}
             </div>
             <div className="controls">
-              {camera === 'off'
-                ? <button onClick={startCamera} disabled={busy || listening}><Camera aria-hidden="true" />{t.enable}</button>
-                : <button onClick={stopCamera} disabled={(busy && camera !== 'waiting') || listening}><Square aria-hidden="true" />{t.close}</button>}
+              <button onClick={camera === 'off' ? startCamera : stopCamera}
+                disabled={listening || (busy && camera !== 'waiting')}>
+                {camera === 'off' ? <Camera aria-hidden="true" /> : <Square aria-hidden="true" />}
+                {camera === 'off' ? t.enable : t.close}
+              </button>
               {camera === 'on' && <button className="accent" disabled={busy || listening} onClick={() => void run(null, 'camera')}>{t.capture}</button>}
               <label className="button upload"><ImageUp aria-hidden="true" />{t.upload}
-                <input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy || listening} onChange={event => {
+                <input type="file" aria-describedby="image-formats" accept="image/jpeg,image/png,image/webp" disabled={busy || listening} onChange={event => {
                   const file = event.target.files?.[0]
                   if (file) selectPhoto(file)
                   event.target.value = ''
                 }} />
               </label>
             </div>
-            <p className="muted formats">{image ? t.selected : t.formats}</p>
+            <p id="image-formats" className="muted formats">{t.formats}</p>
           </section>
           <section className="panel voice-panel" aria-labelledby="voice-title">
             <h2 id="voice-title"><AudioLines aria-hidden="true" />{t.voice}</h2>
             <p id="voice-help">{t.voiceHelp}</p>
             <button className={`mic ${listening ? 'listening' : ''}`} aria-label={listening ? t.listening : t.mic}
-              aria-describedby="voice-help" aria-disabled={!RecognitionAPI || busy} onClick={listen}>
+              aria-describedby="voice-help voice-availability" aria-disabled={!RecognitionAPI || busy} onClick={listen}>
               {listening ? <Square aria-hidden="true" /> : <Mic aria-hidden="true" />}
             </button>
-            <div className="voice-label" role="status">{listening ? t.listening : t.mic}</div>
-            <p className="muted">{RecognitionAPI ? t.voicePrivacy : t.voiceUnavailable}</p>
+            <div className="voice-label" aria-hidden="true">{listening ? t.voiceActive : t.mic}</div>
+            <div className="sr-only" role="status">{listening ? t.voiceActive : ''}</div>
+            <p id="voice-availability" className="muted">{RecognitionAPI ? t.voicePrivacy : t.voiceUnavailable}</p>
             <p role="status">{transcript && <>{t.heard} <span lang={language}>{transcript}</span></>}</p>
           </section>
         </div>
@@ -451,12 +454,11 @@ function App() {
         <div role="alert">{error && <p className="error">{t[error]}</p>}</div>
         <section className="panel response" aria-labelledby="response-title">
           <h2 id="response-title"><Volume2 aria-hidden="true" />{t.response}</h2>
-          <div role="status" aria-atomic="true">
-            {busy ? null : currentAnswer
-              ? <div><p className="answer-text">{currentAnswer.text || t.noReadableText}</p>
-                {currentAnswer.mode === 'currency' && <p className="notice">{t.currency}</p>}</div>
-              : <p>{answer ? t.responseLanguage : t.responseEmpty}</p>}
+          <div role="status" aria-atomic="true" aria-busy={busy}>
+            {!busy && currentAnswer && <div><p className="answer-text">{currentAnswer.text || t.noReadableText}</p>
+              {currentAnswer.mode === 'currency' && <p className="notice">{t.currency}</p>}</div>}
           </div>
+          {!busy && !currentAnswer && <p className="answer-placeholder">{answer ? t.responseLanguage : t.responseEmpty}</p>}
           <div className="controls">
             <button disabled={!currentAnswer || busy || listening} onClick={() => { if (currentAnswer) speak(currentAnswer, true) }}><Volume2 aria-hidden="true" />{t.repeat}</button>
             <button onClick={() => playback.stop()}><Square aria-hidden="true" />{t.stop}</button>
