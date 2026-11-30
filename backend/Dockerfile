@@ -5,7 +5,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN python -m pip install --no-cache-dir --upgrade pip==26.2 \
+    && python -m pip install --no-cache-dir -r requirements.txt
 RUN useradd --create-home app \
     && install -d -o app -g app /home/app/whisper-cache
 COPY app ./app
