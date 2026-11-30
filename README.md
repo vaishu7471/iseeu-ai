@@ -30,7 +30,7 @@ ISEEU AI brings camera capture, photo upload, and image questions into one web i
 
 English is the first-visit default. The **English / తెలుగు** toggle localizes the interface, updates the document language, and saves the preference in browser storage. The app sends the chosen language with every analysis request. The prompts request conversational prose and preserve relevant brand names and quoted text as printed. Read Text preserves the source language and script.
 
-Speech recognition and playback request `en-IN` or `te-IN`. Telugu playback requires a matching `te-IN` voice. If playback is requested without one, a localized notice is available to screen readers and the answer remains on screen.
+Speech recognition and playback request `en-IN` or `te-IN`. Telugu playback uses Microsoft Edge’s online neural voice when available, with Shruti first and Mohan as a backup. The backend falls back to local eSpeak NG if Edge is unavailable. If the backend cannot be reached, playback can use a compatible browser voice. English uses browser-native speech. **Speech speed** offers 0.75×–1.5×, with 1× as the default. Select **Read / repeat** if the browser blocks autoplay. Playback errors are announced through a live status region and the answer remains on screen.
 
 ### Accessibility
 
@@ -45,7 +45,7 @@ Speech recognition and playback request `en-IN` or `te-IN`. Telugu playback requ
 | --- | --- |
 | Web interface | React, TypeScript, Vite, Tailwind CSS, Lucide |
 | Browser capabilities | MediaDevices camera capture, Canvas, Web Speech API, localStorage |
-| API and image processing | Python, FastAPI, Uvicorn, Pillow, HTTPX |
+| API and image processing | Python, FastAPI, Uvicorn, Pillow, HTTPX, Edge TTS for Telugu synthesis, eSpeak NG for offline fallback |
 | Vision inference | OpenRouter through the OpenAI-compatible Chat Completions client. Optional direct Gemini support. |
 | Serving and verification | Docker Compose, Nginx, Node test runner, ESLint, TypeScript, pytest |
 
@@ -62,6 +62,8 @@ flowchart LR
     API --> Pillow["Pillow validates and normalizes the image"]
     Pillow --> Provider["OpenRouter vision model"]
     Provider -->|"Model answer"| API
+    API <-->|"Telugu text and MP3"| Edge["Microsoft Edge online speech"]
+    API <-->|"Telugu text and WAV on fallback"| TTS["Local eSpeak NG"]
 ```
 
 The browser sends the image, selected language, and task to FastAPI. Pillow validates and re-encodes the image before the backend forwards it to the configured provider. Provider credentials stay in the backend environment. The browser prepares the returned text for display and read-aloud.
@@ -116,7 +118,7 @@ test -f .env || cp .env.example .env
 docker compose up --build --wait
 ```
 
-Open [http://localhost:8080](http://localhost:8080). The example starts with AI analysis disabled. Configure OpenRouter below to enable live analysis. Set `APP_PORT` in your local `.env` if the default port is occupied.
+Open [http://localhost:8080](http://localhost:8080). The backend image includes Edge TTS and eSpeak NG. Set `TTS_EDGE_ENABLED=false` in `.env` and recreate the backend to keep Telugu synthesis local. The example starts with AI analysis disabled. Configure OpenRouter below to enable live analysis. Set `APP_PORT` in your local `.env` if the default port is occupied.
 
 ```sh
 curl -fsS http://localhost:8080/api/health
@@ -149,6 +151,8 @@ python3.12 -m venv .venv
 npm --prefix frontend ci
 ```
 
+For offline Telugu fallback during non-Docker development, install `espeak-ng` on the machine running FastAPI (for example, `sudo apt install espeak-ng` on Ubuntu).
+
 Start FastAPI in one terminal. For live analysis, first export the provider settings in this terminal or load your own trusted, shell-compatible `.env` as shown in the comments.
 
 ```sh
@@ -173,9 +177,10 @@ Open [http://localhost:5173](http://localhost:5173). Vite forwards `/api` to Fas
 
 | Check | Actual result | Scope |
 | --- | --- | --- |
-| Frontend unit tests | **6 passed** | Response cleanup, printed text preservation, bilingual command parsing, retry handling, and Telugu voice selection logic with simulated voice entries |
-| Backend pytest suite | **21 passed** | API validation, prompt construction, provider request and response handling, OCR return values, and rate-limit handling with mocked provider responses |
+| Frontend unit tests | **10 passed** | Response cleanup, printed text preservation, bilingual command parsing, retry handling, and simulated native playback, Telugu fallback, replay, and stop |
+| Backend pytest suite | **31 passed** | API validation, prompt construction, provider request and response handling, OCR, rate limits, and TTS error and response handling with mocked providers and synthesis |
 | Frontend lint, TypeScript, and Vite production build | **Passed** | Static checks and production compilation |
+| Docker Telugu TTS smoke tests | **Passed** | Rebuilt Compose returned Edge MP3 through Nginx. The backend returned an eSpeak WAV with networking disabled. |
 | Docker Compose configuration | **Passed** | Configuration validation using `.env.example` |
 
 ```sh
@@ -188,9 +193,9 @@ docker compose --env-file .env.example config --quiet
 
 ### Pending device and live-provider testing
 
-**Telugu audio playback, currency recognition accuracy, and hands-free interaction remain unverified on real devices.** Command parser and voice-selection tests use simulated inputs. The microphone must be activated before voice commands.
+Telugu playback with eSpeak NG was confirmed manually before this update. Neural speech pronunciation and browser speed controls still need listening checks on a real device. Currency recognition accuracy and hands-free interaction remain unverified. The microphone must be activated before voice commands.
 
-Live OpenRouter output quality in both languages, camera and microphone permission flows, and screen-reader behavior on target devices still need end-to-end evaluation. Compose validation covered the configuration. Container startup was outside this verification run. [API reference and device test checklist](docs/verification.md)
+Live OpenRouter output quality in both languages, camera and microphone permission flows, and screen-reader behavior on target devices still need end-to-end evaluation. Compose validation covered the configuration. The rebuilt Compose stack was also exercised through the audio endpoint. The full browser workflow was outside this verification run. [API reference and device test checklist](docs/verification.md)
 
 ## Social impact
 
@@ -199,7 +204,7 @@ ISEEU AI aims to give blind and low-vision people another way to access visual i
 ## Current limitations
 
 - Inference needs connectivity and a configured provider. Model access, rate limits, and latency can affect availability.
-- Speech recognition and synthesis depend on browser support, permissions, and installed or available voices.
+- Speech recognition depends on browser support and permissions. Native synthesis depends on available voices. The Edge integration uses an unofficial client without an availability guarantee. It may be rate-limited, changed, or discontinued. The offline voice sounds more robotic, and all playback is subject to browser policy.
 - The assistant analyzes still images. Poor lighting, blur, occlusion, or framing can reduce accuracy.
 - Generated answers and transcriptions can contain errors. Telugu fluency varies with the configured model and has yet to be evaluated with native speakers.
 
@@ -213,6 +218,6 @@ ISEEU AI aims to give blind and low-vision people another way to access visual i
 ## Privacy and safety
 
 - Analysis sends the selected image and, when applicable, the question to the configured AI provider. Pillow re-encodes the image without its original metadata before forwarding. Avoid submitting sensitive images and review the provider's data handling before using the app with personal content.
-- The browser may send microphone audio to its speech service. The selected language and trusted contact number are saved in the browser. The app has no account system or application database.
+- The browser may send microphone audio to its speech service. When Edge TTS is enabled, the backend sends the text to be spoken to Microsoft’s online speech service. That text can include transcribed or private content. The speech request contains no image, microphone recording, or OpenRouter credentials. Set `TTS_EDGE_ENABLED=false` to keep synthesis on the backend with eSpeak NG. The selected language and trusted contact number are saved in the browser. The app has no account system or application database.
 - Keep provider credentials in the backend environment. `.env`, local environment overrides, and common private-key and credential files are ignored by Git. `.env.example` uses empty credential fields.
 - AI can miss hazards or misread text. Keep using usual mobility aids and judgment. Confirm currency denominations independently. The model is instructed to avoid authenticity judgments, navigation directions, and face identification.

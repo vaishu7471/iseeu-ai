@@ -159,3 +159,110 @@ async def test_provider_failures(client, failure, status, message, photo, monkey
     assert message in response.json()["detail"]
     if failure == 429:
         assert response.headers["Retry-After"] == "12"
+
+
+async def test_telugu_tts_returns_wav_without_caching(client, monkeypatch):
+    from app import tts
+
+    async def synthesize(text):
+        assert text == "నమస్కారం"
+        return b"RIFF-test-WAVE", "audio/wav"
+
+    monkeypatch.setattr(tts, "synthesize_telugu", synthesize)
+    response = await client.post("/api/tts", json={"text": " నమస్కారం "})
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "audio/wav"
+    assert response.headers["content-language"] == "te-IN"
+    assert response.headers["cache-control"] == "no-store"
+    assert response.content == b"RIFF-test-WAVE"
+
+
+@pytest.mark.parametrize("body", [{}, {"text": " "}, {"text": "x" * 8001}])
+async def test_telugu_tts_rejects_invalid_input(client, body):
+    assert (await client.post("/api/tts", json=body)).status_code == 422
+
+
+async def test_telugu_tts_handles_missing_engine(client, monkeypatch):
+    from app import tts
+
+    monkeypatch.setenv("TTS_EDGE_ENABLED", "false")
+
+    def unavailable(*args, **kwargs):
+        raise FileNotFoundError
+
+    monkeypatch.setattr(tts, "run", unavailable)
+    response = await client.post("/api/tts", json={"text": "నమస్కారం"})
+    assert response.status_code == 503
+
+
+async def test_telugu_tts_passes_utf8_as_stdin_to_fixed_voice(client, monkeypatch):
+    from pathlib import Path
+
+    from app import tts
+
+    monkeypatch.setenv("TTS_EDGE_ENABLED", "false")
+
+    def run_engine(command, **kwargs):
+        assert command[:6] == ["espeak-ng", "-v", "te", "-b", "1", "-w"]
+        assert command[-1] == "--stdin"
+        assert kwargs["input"] == "నమస్కారం"
+        assert kwargs["encoding"] == "utf-8"
+        assert kwargs["timeout"] == 10
+        Path(command[6]).write_bytes(b"RIFF1234WAVE" + bytes(100))
+
+    monkeypatch.setattr(tts, "run", run_engine)
+    response = await client.post("/api/tts", json={"text": "నమస్కారం"})
+    assert response.status_code == 200
+    assert response.content.startswith(b"RIFF")
+
+
+@pytest.mark.parametrize("use_mohan", [False, True])
+async def test_telugu_tts_prefers_shruti_and_uses_mohan_if_she_returns_no_audio(client, monkeypatch, use_mohan):
+    from app import tts
+
+    voices = []
+
+    async def edge_audio(text, voice):
+        assert text == "నమస్కారం"
+        voices.append(voice)
+        if use_mohan and voice == "te-IN-ShrutiNeural":
+            raise tts.NoAudioReceived("No audio for requested voice")
+        return b"test MP3"
+
+    monkeypatch.setenv("TTS_EDGE_ENABLED", "true")
+    monkeypatch.setattr(tts, "_edge_retry_at", 0.0)
+    monkeypatch.setattr(tts, "edge_audio", edge_audio)
+    response = await client.post("/api/tts", json={"text": "నమస్కారం"})
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "audio/mpeg"
+    assert response.headers["cache-control"] == "no-store"
+    assert response.content == b"test MP3"
+    expected = ["te-IN-ShrutiNeural", "te-IN-MohanNeural"] if use_mohan else ["te-IN-ShrutiNeural"]
+    assert voices == expected
+
+
+@pytest.mark.parametrize("fails_by_timeout", [False, True])
+async def test_telugu_tts_network_failure_falls_back_and_skips_repeated_online_attempts(client, monkeypatch, fails_by_timeout):
+    import asyncio
+
+    from app import tts
+
+    attempts = []
+
+    async def edge_audio(text, voice):
+        attempts.append(voice)
+        if fails_by_timeout:
+            await asyncio.Event().wait()
+        raise tts.ClientError("Service unavailable")
+
+    monkeypatch.setenv("TTS_EDGE_ENABLED", "true")
+    monkeypatch.setattr(tts, "_edge_retry_at", 0.0)
+    monkeypatch.setattr(tts, "EDGE_TIMEOUT", 0.01)
+    monkeypatch.setattr(tts, "edge_audio", edge_audio)
+    monkeypatch.setattr(tts, "offline_audio", lambda text: b"test WAV")
+    for _ in range(2):
+        response = await client.post("/api/tts", json={"text": "నమస్కారం"})
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "audio/wav"
+        assert response.content == b"test WAV"
+    assert attempts == ["te-IN-ShrutiNeural"]

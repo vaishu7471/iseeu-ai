@@ -139,3 +139,13 @@ footer { padding-block: 1.2rem 1.8rem; }
 .controls button, .controls .button, .task-panel button[type="submit"] { min-height: 52px; }
 button[aria-disabled="true"] { opacity: .58; cursor: default; }
 .checkbox { padding-inline: .35rem; }
+
+.speech-speed { display: inline-flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.speech-speed select {
+  min-height: 48px;
+  padding: .4rem .65rem;
+  border: 1px solid #59718b;
+  border-radius: .7rem;
+  background: #192940;
+  color: inherit;
+}

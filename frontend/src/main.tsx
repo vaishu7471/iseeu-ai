@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Aperture, AudioLines, Camera, ImageUp, Mic, Square, Volume2 } from 'lucide-react'
 import { copy, features, analysisError, type Language, type Mode } from './copy'
-import { locales, RecognitionAPI, speech, voiceFor } from './speech'
+import { createPlayback, locales, RecognitionAPI, type PlaybackError } from './speech'
 import { voiceCommand } from './commands'
 import { plainAnswer, retryDelay } from './response'
 import Contact from './Contact'
@@ -29,7 +29,9 @@ function App() {
   const [camera, setCamera] = useState<'off' | 'waiting' | 'on'>('off')
   const [answer, setAnswer] = useState<{ text: string; language: Language; mode: Mode } | null>(null)
   const [error, setError] = useState<Message | null>(null)
-  const [audioError, setAudioError] = useState<'noVoice' | 'speechError' | null>(null)
+  const [audioError, setAudioError] = useState<PlaybackError | null>(null)
+  const [speechRate, setSpeechRate] = useState(1)
+  const [playback] = useState(() => createPlayback(setAudioError))
   const [status, setStatus] = useState<Message | null>(null)
   const [retryAt, setRetryAt] = useState(0)
   const [busy, setBusy] = useState(false)
@@ -67,9 +69,9 @@ function App() {
       stream.current?.getTracks().forEach(track => track.stop())
       request.current?.abort()
       recognition.current?.abort()
-      speech?.cancel()
+      playback.stop()
     }
-  }, [])
+  }, [playback])
   useEffect(() => {
     if (!retryAt) return
     const timer = window.setTimeout(() => {
@@ -100,42 +102,24 @@ function App() {
     activeRecognition?.abort()
     setListening(false)
     setTranscript('')
-    speech?.cancel()
+    playback.stop()
     setAudioError(null)
     setStatus(null)
     speechLanguage.current = next
     setLanguage(next)
   }
 
-  function say(text: string) {
-    const lang = speechLanguage.current
-    const voice = voiceFor(lang)
-    if (!speech || !voice) {
-      setAudioError('noVoice')
-      return
-    }
-    setAudioError(current => current === 'noVoice' ? null : current)
-    const utterance = new SpeechSynthesisUtterance(text)
-    utterance.lang = locales[lang]
-    utterance.voice = voice
-    utterance.onerror = event => {
-      if (speechLanguage.current !== lang || ['canceled', 'interrupted'].includes(event.error)) return
-      setAudioError(['voice-unavailable', 'language-unavailable'].includes(event.error) ? 'noVoice' : 'speechError')
-    }
-    speech.speak(utterance)
-  }
-
   function announce(message: Message) {
     setStatus(message)
-    if (audioEnabled.current) say(copy[speechLanguage.current][message])
+    if (audioEnabled.current) playback.say(copy[speechLanguage.current][message], speechLanguage.current)
   }
 
   function fail(message: Message) {
     setStatus(null)
     setError(message)
     if (audioEnabled.current) {
-      speech?.cancel()
-      say(copy[speechLanguage.current][message])
+      playback.stop()
+      playback.say(copy[speechLanguage.current][message], speechLanguage.current)
     }
   }
 
@@ -230,9 +214,11 @@ function App() {
     return new File([blob], 'capture.jpg', { type: 'image/jpeg' })
   }
 
-  function speak(result: NonNullable<typeof answer>) {
+  function speak(result: NonNullable<typeof answer>, replay = false) {
     const warning = result.mode === 'currency' ? copy[result.language].currency : ''
-    say([result.text || copy[result.language].noReadableText, warning].filter(Boolean).join(' '))
+    const text = [result.text || copy[result.language].noReadableText, warning].filter(Boolean).join(' ')
+    if (replay) playback.replay(text, result.language)
+    else playback.say(text, result.language)
   }
 
   async function run(task: { mode: Mode; question: string } | null, source: 'selected' | 'camera' | 'voice') {
@@ -251,7 +237,7 @@ function App() {
     setStatus(null)
     setError(null)
     setAudioError(null)
-    speech?.cancel()
+    playback.stop()
     let timeout: number | undefined
     try {
       let photo = image
@@ -343,7 +329,7 @@ function App() {
     if (!RecognitionAPI || request.current) return
     setError(null)
     setTranscript('')
-    speech?.cancel()
+    playback.stop()
     const current = new RecognitionAPI()
     current.lang = locales[language]
     let command = ''
@@ -472,13 +458,25 @@ function App() {
               : <p>{answer ? t.responseLanguage : t.responseEmpty}</p>}
           </div>
           <div className="controls">
-            <button disabled={!currentAnswer || busy || listening} onClick={() => { speech?.cancel(); if (currentAnswer) speak(currentAnswer) }}><Volume2 aria-hidden="true" />{t.repeat}</button>
-            <button disabled={!speech} onClick={() => speech?.cancel()}><Square aria-hidden="true" />{t.stop}</button>
+            <button disabled={!currentAnswer || busy || listening} onClick={() => { if (currentAnswer) speak(currentAnswer, true) }}><Volume2 aria-hidden="true" />{t.repeat}</button>
+            <button onClick={() => playback.stop()}><Square aria-hidden="true" />{t.stop}</button>
+            <label className="speech-speed">
+              {t.speechSpeed}
+              <select value={speechRate} onChange={event => {
+                const rate = Number(event.target.value)
+                setSpeechRate(rate)
+                playback.setRate(rate)
+              }}>
+                {[0.75, 1, 1.25, 1.5].map(rate => (
+                  <option key={rate} value={rate}>{rate}×</option>
+                ))}
+              </select>
+            </label>
             <label className="checkbox"><input type="checkbox" checked={autoRead}
               onChange={event => {
                 audioEnabled.current = event.target.checked
                 setAutoRead(event.target.checked)
-                if (!event.target.checked) speech?.cancel()
+                if (!event.target.checked) playback.stop()
               }} />{t.autoplay}</label>
           </div>
           <div role="status">{audioError && <p className="notice">{t[audioError]}</p>}</div>

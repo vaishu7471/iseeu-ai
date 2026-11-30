@@ -2,6 +2,7 @@ services:
   backend:
     build: ./backend
     environment:
+      TTS_EDGE_ENABLED: ${TTS_EDGE_ENABLED:-true}
       AI_PROVIDER: ${AI_PROVIDER:-disabled}
       AI_MODEL: ${AI_MODEL:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
