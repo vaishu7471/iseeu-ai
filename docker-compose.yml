@@ -3,11 +3,17 @@ services:
     build: ./backend
     environment:
       TTS_EDGE_ENABLED: ${TTS_EDGE_ENABLED:-true}
+      ASR_MODEL: ${ASR_MODEL:-base}
+      ASR_TELUGU_MODEL: ${ASR_TELUGU_MODEL:-ukta-app/whisper-telugu-ct2}
+      HF_HOME: /home/app/whisper-cache
+      HF_HUB_DISABLE_TELEMETRY: "1"
       AI_PROVIDER: ${AI_PROVIDER:-disabled}
       AI_MODEL: ${AI_MODEL:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+    volumes:
+      - whisper-cache:/home/app/whisper-cache
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=2)"]
       interval: 10s
@@ -25,3 +31,6 @@ services:
       interval: 10s
       timeout: 3s
       retries: 5
+
+volumes:
+  whisper-cache:

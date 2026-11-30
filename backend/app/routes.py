@@ -2,9 +2,10 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile
 from pydantic import BaseModel, StringConstraints
+from starlette.concurrency import run_in_threadpool
 
 from .images import read_image
-from . import tts, vision
+from . import asr, tts, vision
 
 router = APIRouter(prefix="/api")
 Language = Annotated[Literal["te", "en"], Form()]
@@ -55,3 +56,17 @@ async def telugu_speech(request: TeluguSpeech):
         media_type=media_type,
         headers={"Cache-Control": "no-store", "Content-Language": "te-IN"},
     )
+
+
+
+@router.post("/transcribe")
+async def transcribe(audio: Annotated[UploadFile, File()], language: Language):
+    if audio.content_type not in {"audio/webm", "audio/ogg", "audio/mp4", "audio/wav", "audio/mpeg"}:
+        raise HTTPException(415, "Unsupported audio format.")
+    data = await audio.read(asr.MAX_BYTES + 1)
+    if len(data) > asr.MAX_BYTES:
+        raise HTTPException(413, "Audio recording is too large.")
+    if not data:
+        raise HTTPException(422, "The audio recording is empty.")
+    transcript = await run_in_threadpool(asr.transcribe, data, language)
+    return {"transcript": transcript, "language": language}

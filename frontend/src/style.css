@@ -152,3 +152,20 @@ button[aria-disabled="true"] { opacity: .58; cursor: default; }
   background: #192940;
   color: inherit;
 }
+
+.microphone-input, .microphone-meter {
+  display: grid;
+  gap: .35rem;
+  width: 100%;
+  min-width: 0;
+}
+.microphone-input select {
+  width: 100%;
+  min-width: 0;
+  padding: .4rem .65rem;
+  border: 1px solid #7388a0;
+  border-radius: .7rem;
+  background: #192940;
+  color: inherit;
+}
+.microphone-meter meter { width: 100%; height: 1rem; }

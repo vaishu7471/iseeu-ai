@@ -266,3 +266,34 @@ async def test_telugu_tts_network_failure_falls_back_and_skips_repeated_online_a
         assert response.headers["content-type"] == "audio/wav"
         assert response.content == b"test WAV"
     assert attempts == ["te-IN-ShrutiNeural"]
+
+
+async def test_transcribe_passes_recording_and_language(client, monkeypatch):
+    from app import asr
+
+    def transcribe(data, language):
+        assert data == b"recording"
+        assert language == "te"
+        return "ఇది ఏమిటి?"
+
+    monkeypatch.setattr(asr, "transcribe", transcribe)
+    response = await client.post(
+        "/api/transcribe", files={"audio": ("question.webm", b"recording", "audio/webm")},
+        data={"language": "te"},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"transcript": "ఇది ఏమిటి?", "language": "te"}
+
+
+@pytest.mark.parametrize(("content", "mime", "language", "status"), [
+    (b"", "audio/webm", "en", 422),
+    (b"bad", "image/png", "en", 415),
+    (b"bad", "audio/webm", "fr", 422),
+    (b"x" * (2 * 1024 * 1024 + 1), "audio/webm", "en", 413),
+])
+async def test_transcribe_rejects_invalid_upload(client, content, mime, language, status):
+    response = await client.post(
+        "/api/transcribe", files={"audio": ("recording", content, mime)},
+        data={"language": language},
+    )
+    assert response.status_code == status

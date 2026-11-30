@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Aperture, AudioLines, Camera, ImageUp, Mic, Square, Volume2 } from 'lucide-react'
 import { copy, features, analysisError, type Language, type Mode } from './copy'
-import { createPlayback, locales, RecognitionAPI, type PlaybackError } from './speech'
+import { createPlayback, type PlaybackError } from './speech'
+import { recognize, RecognitionAPI, type RecognitionStatus } from './recognition'
+import { canRecord, recordSpeech } from './recording'
 import { voiceCommand } from './commands'
 import { plainAnswer, retryDelay } from './response'
 import Contact from './Contact'
@@ -28,7 +30,7 @@ function App() {
   const [preview, setPreview] = useState('')
   const [camera, setCamera] = useState<'off' | 'waiting' | 'on'>('off')
   const [answer, setAnswer] = useState<{ text: string; language: Language; mode: Mode } | null>(null)
-  const [error, setError] = useState<Message | null>(null)
+  const [error, setError] = useState<{ message: Message; occurrence: number } | null>(null)
   const [audioError, setAudioError] = useState<PlaybackError | null>(null)
   const [speechRate, setSpeechRate] = useState(1)
   const [playback] = useState(() => createPlayback(setAudioError))
@@ -36,12 +38,21 @@ function App() {
   const [retryAt, setRetryAt] = useState(0)
   const [busy, setBusy] = useState(false)
   const [configured, setConfigured] = useState<boolean | null>(null)
-  const [listening, setListening] = useState(false)
+  const [voiceStatus, setVoiceStatus] = useState<RecognitionStatus | null>(null)
+  const listening = voiceStatus !== null
+  const recordingAvailable = window.isSecureContext && canRecord()
+  const voiceAvailable = window.isSecureContext && (!!RecognitionAPI || recordingAvailable)
+  const [microphones, setMicrophones] = useState<MediaDeviceInfo[]>([])
+  const [microphone, setMicrophone] = useState('')
+  const [inputLabel, setInputLabel] = useState('')
+  const [inputLevel, setInputLevel] = useState(0)
   const [transcript, setTranscript] = useState('')
   const [autoRead, setAutoRead] = useState(true)
   const video = useRef<HTMLVideoElement>(null)
   const stream = useRef<MediaStream | null>(null)
-  const recognition = useRef<InstanceType<NonNullable<typeof RecognitionAPI>> | null>(null)
+  const recognition = useRef<AbortController | null>(null)
+  const finishRecording = useRef<(() => void) | null>(null)
+  const errorOccurrence = useRef(0)
   const request = useRef<AbortController | null>(null)
   const cameraSession = useRef(0)
   const cameraOpening = useRef<Promise<boolean> | null>(null)
@@ -50,6 +61,23 @@ function App() {
   const audioEnabled = useRef(true)
   const t = copy[language]
   const currentAnswer = answer?.language === language ? answer : null
+
+  useEffect(() => {
+    if (!recordingAvailable) return
+    const media = navigator.mediaDevices
+    let active = true
+    function refresh() {
+      void media.enumerateDevices().then(devices => {
+        if (active) setMicrophones(devices.filter(device => device.kind === 'audioinput' && device.deviceId !== 'default' && device.deviceId !== 'communications' && device.deviceId))
+      }).catch(() => {})
+    }
+    refresh()
+    media.addEventListener('devicechange', refresh)
+    return () => {
+      active = false
+      media.removeEventListener('devicechange', refresh)
+    }
+  }, [recordingAvailable, inputLabel])
 
   useEffect(() => {
     document.documentElement.lang = language
@@ -100,7 +128,8 @@ function App() {
     const activeRecognition = recognition.current
     recognition.current = null
     activeRecognition?.abort()
-    setListening(false)
+    finishRecording.current = null
+    setVoiceStatus(null)
     setTranscript('')
     playback.stop()
     setAudioError(null)
@@ -111,16 +140,14 @@ function App() {
 
   function announce(message: Message) {
     setStatus(message)
-    if (audioEnabled.current) playback.say(copy[speechLanguage.current][message], speechLanguage.current)
+    if (audioEnabled.current && !recognition.current) playback.say(copy[speechLanguage.current][message], speechLanguage.current)
   }
 
   function fail(message: Message) {
     setStatus(null)
-    setError(message)
-    if (audioEnabled.current) {
-      playback.stop()
-      playback.say(copy[speechLanguage.current][message], speechLanguage.current)
-    }
+    setError({ message, occurrence: ++errorOccurrence.current })
+    // The alert is the sole announcement channel for errors.
+    playback.stop()
   }
 
   function startCamera(): Promise<boolean> {
@@ -241,7 +268,7 @@ function App() {
     let timeout: number | undefined
     try {
       let photo = image
-      if (source === 'camera' || (source === 'voice' && (stream.current || !photo))) {
+      if (source === 'camera' || (source === 'voice' && !photo)) {
         if (!await startCamera() || controller.signal.aborted) return
         photo = await capturePhoto(controller.signal)
         if (controller.signal.aborted || !photo || !selectPhoto(photo)) return
@@ -318,45 +345,48 @@ function App() {
     }
   }
 
-  function listen() {
+  async function listen(record = false) {
     if (recognition.current) {
-      const active = recognition.current
+      if (finishRecording.current) {
+        finishRecording.current()
+        return
+      }
+      recognition.current.abort()
       recognition.current = null
-      setListening(false)
-      active.abort()
+      finishRecording.current = null
+      setVoiceStatus(null)
       return
     }
-    if (!RecognitionAPI || request.current) return
+    if (!voiceAvailable || request.current || cameraOpening.current) return
     setError(null)
+    setStatus(null)
     setTranscript('')
+    setInputLevel(0)
+    setInputLabel('')
     playback.stop()
-    const current = new RecognitionAPI()
-    current.lang = locales[language]
-    let command = ''
-    current.onend = () => {
-      if (recognition.current !== current) return
-      recognition.current = null
-      setListening(false)
-      if (command) executeCommand(command)
+    const controller = new AbortController()
+    recognition.current = controller
+    const fallback = () => recordSpeech(language, controller.signal, setVoiceStatus, finish => {
+      if (recognition.current === controller) finishRecording.current = finish
+    }, {
+      deviceId: microphone,
+      onDevice: label => { if (recognition.current === controller) setInputLabel(label) },
+      onLevel: level => { if (recognition.current === controller) setInputLevel(level) },
+    })
+    const useRecorder = record || !RecognitionAPI || !!microphone
+    let result = useRecorder
+      ? await fallback()
+      : await recognize(language, controller.signal, setVoiceStatus)
+    if (recordingAvailable && !useRecorder && result && 'error' in result &&
+      result.error !== 'voicePermission' && !controller.signal.aborted) {
+      result = await fallback()
     }
-    current.onerror = ({ error: reason }) => {
-      if (recognition.current === current && reason !== 'aborted') {
-        command = ''
-        fail(reason === 'language-not-supported' ? 'voiceLanguage' : 'voiceError')
-      }
-    }
-    current.onresult = ({ results }) => {
-      if (recognition.current !== current) return
-      command ||= results[0]?.[0]?.transcript.trim().slice(0, 500) ?? ''
-    }
-    try {
-      recognition.current = current
-      current.start()
-      setListening(true)
-    } catch {
-      recognition.current = null
-      fail('voiceError')
-    }
+    if (recognition.current !== controller) return
+    recognition.current = null
+    finishRecording.current = null
+    setVoiceStatus(null)
+    if (result && 'transcript' in result) executeCommand(result.transcript)
+    if (result && 'error' in result) fail(result.error)
   }
 
   return (
@@ -419,13 +449,36 @@ function App() {
           <section className="panel voice-panel" aria-labelledby="voice-title">
             <h2 id="voice-title"><AudioLines aria-hidden="true" />{t.voice}</h2>
             <p id="voice-help">{t.voiceHelp}</p>
-            <button className={`mic ${listening ? 'listening' : ''}`} aria-label={listening ? t.listening : t.mic}
-              aria-describedby="voice-help voice-availability" aria-disabled={!RecognitionAPI || busy} onClick={listen}>
+            <button className={`mic ${listening ? 'listening' : ''}`} aria-label={voiceStatus === 'voiceRecording' ? t.voiceFinish : listening ? t.listening : t.mic}
+              aria-describedby="voice-help voice-availability" aria-disabled={!voiceAvailable || busy || camera === 'waiting'} onClick={() => void listen()}>
               {listening ? <Square aria-hidden="true" /> : <Mic aria-hidden="true" />}
             </button>
-            <div className="voice-label" aria-hidden="true">{listening ? t.voiceActive : t.mic}</div>
-            <div className="sr-only" role="status">{listening ? t.voiceActive : ''}</div>
-            <p id="voice-availability" className="muted">{RecognitionAPI ? t.voicePrivacy : t.voiceUnavailable}</p>
+            {recordingAvailable && RecognitionAPI && <button
+              aria-disabled={(listening && voiceStatus !== 'voiceRecording') || busy || camera === 'waiting'}
+              aria-describedby="voice-availability" onClick={() => {
+                if (voiceStatus === 'voiceRecording' || !recognition.current) void listen(true)
+              }}>{voiceStatus === 'voiceRecording' ? t.voiceFinish : t.voiceRecord}</button>}
+            {recordingAvailable && <div className="microphone-input">
+              <label htmlFor="microphone-device">{t.voiceDevice}</label>
+              <select id="microphone-device" value={microphone} disabled={listening} onChange={event => {
+                setMicrophone(event.target.value)
+                setInputLabel('')
+              }}>
+                <option value="">{t.voiceDefaultDevice}</option>
+                {microphone && !microphones.some(device => device.deviceId === microphone) &&
+                  <option value={microphone}>{t.voiceMissingDevice}</option>}
+                {microphones.map((device, index) => <option key={device.deviceId} value={device.deviceId}>
+                  {device.label || `${t.voiceDevice} ${index + 1}`}
+                </option>)}
+              </select>
+              {inputLabel && <p className="muted">{t.voiceUsedDevice} {inputLabel}</p>}
+              {voiceStatus === 'voiceRecording' && <label className="microphone-meter">
+                {t.voiceLevel} <meter min={0} max={100} value={inputLevel} />
+              </label>}
+            </div>}
+            <div className="voice-label" aria-hidden="true">{voiceStatus ? t[voiceStatus] : t.mic}</div>
+            <div className="sr-only" role="status">{voiceStatus ? t[voiceStatus] : ''}</div>
+            <p id="voice-availability" className="muted">{voiceAvailable ? (recordingAvailable ? t.voiceRecordingPrivacy : t.voicePrivacy) : window.isSecureContext ? t.voiceUnavailable : t.voiceSecure}</p>
             <p role="status">{transcript && <>{t.heard} <span lang={language}>{transcript}</span></>}</p>
           </section>
         </div>
@@ -451,7 +504,7 @@ function App() {
         </section>
         <div role="status" aria-atomic="true">{status && <p className="muted">{t[status]}</p>}</div>
         {retryAt > 0 && <p className="notice">{t.cooldown}</p>}
-        <div role="alert">{error && <p className="error">{t[error]}</p>}</div>
+        <div role="alert">{error && <p key={error.occurrence} className="error">{t[error.message]}</p>}</div>
         <section className="panel response" aria-labelledby="response-title">
           <h2 id="response-title"><Volume2 aria-hidden="true" />{t.response}</h2>
           <div role="status" aria-atomic="true" aria-busy={busy}>
